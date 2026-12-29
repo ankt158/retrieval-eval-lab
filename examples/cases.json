@@ -1,0 +1,7 @@
+[
+  {"id": "q1", "question": "When does the warehouse accept deliveries on weekdays?", "answerable": true, "evidence_ids": ["warehouse-hours"]},
+  {"id": "q2", "question": "How long can unopened items be returned, and how will I be refunded?", "answerable": true, "evidence_ids": ["return-window", "return-method"]},
+  {"id": "q3", "question": "What is the manager's phone number?", "answerable": false, "evidence_ids": []},
+  {"id": "q4", "question": "Is the warehouse open on December 25?", "answerable": true, "evidence_ids": ["warehouse-holidays"]},
+  {"id": "q5", "question": "What are the warehouse delivery charges?", "answerable": false, "evidence_ids": []}
+]

@@ -1,0 +1,7 @@
+[
+  {"id": "q1", "answer": "08:00–17:00 on weekdays.", "abstain": false, "retrieved_ids": ["warehouse-hours", "warehouse-holidays"], "citation_ids": ["warehouse-hours"]},
+  {"id": "q2", "answer": "You can return unopened items within 30 days.", "abstain": false, "retrieved_ids": ["return-window", "power-policy"], "citation_ids": ["return-window"]},
+  {"id": "q3", "answer": "", "abstain": true, "retrieved_ids": ["warehouse-hours"], "citation_ids": []},
+  {"id": "q4", "answer": "", "abstain": true, "retrieved_ids": ["power-policy"], "citation_ids": []},
+  {"id": "q5", "answer": "Delivery costs two fictional credits.", "abstain": false, "retrieved_ids": ["warehouse-hours"], "citation_ids": ["unknown-document"]}
+]

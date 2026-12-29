@@ -1,0 +1,7 @@
+[
+  {"id": "warehouse-hours", "text": "The fictional Rivermint warehouse accepts shipments from 08:00 to 17:00 on weekdays."},
+  {"id": "warehouse-holidays", "text": "Rivermint warehouse is closed on January 1 and December 25."},
+  {"id": "return-window", "text": "Rivermint allows unopened items to be returned within 30 days."},
+  {"id": "return-method", "text": "Unopened returns are refunded to the original payment method."},
+  {"id": "power-policy", "text": "The fictional warehouse tests backup generators on the first Monday of each month."}
+]

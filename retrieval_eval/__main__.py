@@ -1,0 +1,70 @@
+"""Command line interface. Exit 0=success, 1=quality gate failed, 2=input error."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .core import DataError, evaluate, load_json
+
+
+def threshold(value: str) -> tuple[str, float]:
+    try:
+        name, raw = value.split("=", 1)
+        number = float(raw)
+        if not 0 <= number <= 1 or not name:
+            raise ValueError
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("use METRIC=NUMBER (0..1)") from exc
+    return name, number
+
+
+def positive_int(value: str) -> int:
+    try:
+        number = int(value)
+        if number < 1:
+            raise ValueError
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive integer") from exc
+    return number
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--docs", required=True, help="Corpus JSON array")
+    parser.add_argument("--cases", required=True, help="Gold benchmark JSON array")
+    parser.add_argument("--predictions", required=True, help="System output JSON array")
+    parser.add_argument("--k", type=positive_int, default=5)
+    parser.add_argument("--output", help="Write the JSON report to this path, otherwise stdout")
+    parser.add_argument("--min", action="append", type=threshold, default=[], metavar="METRIC=VALUE",
+                        help="Lower bound; repeat for multiple metrics")
+    args = parser.parse_args(argv)
+    try:
+        report = evaluate(load_json(args.docs), load_json(args.cases),
+                          load_json(args.predictions), args.k)
+        failures = []
+        gates = {}
+        for name, value in args.min:
+            if name not in report["metrics"]:
+                raise DataError(f"unknown metric {name!r}")
+            if name in gates:
+                raise DataError(f"duplicate gate {name!r}")
+            gates[name] = value
+            actual = report["metrics"][name]
+            if actual is None or actual < value:
+                failures.append({"metric": name, "minimum": value, "actual": actual})
+        report["quality_gates"] = {"minimums": gates, "failures": failures, "passed": not failures}
+        output = json.dumps(report, indent=2) + "\n"
+        if args.output:
+            Path(args.output).write_text(output, encoding="utf-8")
+        else:
+            print(output, end="")
+        return 1 if failures else 0
+    except (DataError, OSError, UnicodeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

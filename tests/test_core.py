@@ -1,0 +1,108 @@
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from retrieval_eval.core import DataError, evaluate, load_json
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = load_json(ROOT / "examples/documents.json")
+CASES = load_json(ROOT / "examples/cases.json")
+PREDS = load_json(ROOT / "examples/predictions.json")
+
+
+class EvaluationTests(unittest.TestCase):
+    def test_demo_metrics(self):
+        report = evaluate(DOCS, CASES, PREDS, k=5)
+        self.assertEqual(report["metrics"]["decision_accuracy"], 0.6)
+        self.assertEqual(report["metrics"]["citation_precision"], 0.666667)
+        self.assertEqual(report["metrics"]["evidence_recall_at_k"], 0.5)
+        self.assertEqual(report["metrics"]["unanswerable_abstention_rate"], 0.5)
+        self.assertEqual(report["metrics"]["answerable_abstention_rate"], 0.333333)
+        self.assertEqual(report["metrics"]["citation_recall"], 0.5)
+        self.assertIn("unknown_citation", report["cases"][4]["issues"])
+        self.assertIn("missing_cited_evidence", report["cases"][1]["issues"])
+
+    def test_cutoff(self):
+        example = copy.deepcopy(PREDS)
+        example[0]["retrieved_ids"] = ["power-policy", "warehouse-hours"]
+        report = evaluate(DOCS, CASES, example, k=1)
+        self.assertEqual(report["cases"][0]["evidence_recall_at_k"], 0)
+        self.assertIn("citation_not_retrieved_at_k", report["cases"][0]["issues"])
+
+    def test_reject_missing_prediction(self):
+        with self.assertRaisesRegex(DataError, "missing="):
+            evaluate(DOCS, CASES, PREDS[1:])
+
+    def test_reject_duplicates(self):
+        with self.assertRaisesRegex(DataError, "duplicate"):
+            evaluate(DOCS + DOCS[:1], CASES, PREDS)
+
+    def test_reject_invalid_gold(self):
+        gold = copy.deepcopy(CASES)
+        gold[0]["evidence_ids"] = ["unknown"]
+        with self.assertRaisesRegex(DataError, "valid evidence"):
+            evaluate(DOCS, gold, PREDS)
+
+    def test_reject_cited_abstention(self):
+        pred = copy.deepcopy(PREDS)
+        pred[2]["citation_ids"] = ["warehouse-hours"]
+        with self.assertRaisesRegex(DataError, "abstention"):
+            evaluate(DOCS, CASES, pred)
+
+    def test_zero_denominator(self):
+        report = evaluate(DOCS, [CASES[2]], [PREDS[2]])
+        self.assertIsNone(report["metrics"]["citation_precision"])
+        self.assertIsNone(report["metrics"]["evidence_recall_at_k"])
+        self.assertEqual(report["metrics"]["unanswerable_abstention_rate"], 1)
+
+    def test_exact_evidence_grounding(self):
+        report = evaluate(DOCS, [CASES[0]], [PREDS[0]])
+        self.assertEqual(report["metrics"]["exact_evidence_grounded_rate_among_answered_answerable"], 1)
+        # Even perfect evidence IDs do not prove that the generated text is true.
+        self.assertTrue(report["cases"][0]["exact_evidence_grounded"])
+
+    def test_bad_cutoff(self):
+        with self.assertRaises(DataError):
+            evaluate(DOCS, CASES, PREDS, 0)
+
+
+class CliTests(unittest.TestCase):
+    def run_cli(self, *extra):
+        command = [
+            sys.executable, "-m", "retrieval_eval",
+            "--docs", "examples/documents.json",
+            "--cases", "examples/cases.json",
+            "--predictions", "examples/predictions.json",
+            *extra,
+        ]
+        return subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+
+    def test_cli_pass(self):
+        p = self.run_cli("--min", "decision_accuracy=0.6")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(json.loads(p.stdout)["quality_gates"]["passed"])
+
+    def test_cli_regression_failure(self):
+        p = self.run_cli("--min", "decision_accuracy=0.9")
+        self.assertEqual(p.returncode, 1)
+        self.assertFalse(json.loads(p.stdout)["quality_gates"]["passed"])
+
+    def test_cli_unknown_gate(self):
+        p = self.run_cli("--min", "typo_metric=0.6")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("unknown metric", p.stderr)
+
+    def test_cli_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "output.json"
+            p = self.run_cli("--output", str(target))
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(json.loads(target.read_text())["counts"]["cases"], 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,6 @@
+[project]
+name = "retrieval-eval-lab"
+version = "0.1.0"
+description = "Offline evidence evaluation and quality gates for retrieval-augmented generation"
+requires-python = ">=3.10"
+dependencies = []

@@ -1,0 +1,168 @@
+"""Data contracts and deterministic evidence-based scoring."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+
+class DataError(ValueError):
+    """An invalid input file or mismatched record."""
+
+
+def load_json(path: str | Path) -> Any:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise DataError(f"{path}: {exc}") from exc
+
+
+def indexed(records: Any, label: str) -> dict[str, dict]:
+    if not isinstance(records, list):
+        raise DataError(f"{label} must be an array of objects")
+    result = {}
+    for record in records:
+        if not isinstance(record, dict):
+            raise DataError(f"{label} must contain objects")
+        key = record.get("id")
+        if not isinstance(key, str) or not key.strip() or key in result:
+            raise DataError(f"{label}: missing, empty or duplicate id {key!r}")
+        result[key] = record
+    return result
+
+
+def string_list(record: dict, field: str) -> list[str]:
+    value = record.get(field)
+    if (not isinstance(value, list)
+            or any(not isinstance(item, str) or not item.strip() for item in value)
+            or len(set(value)) != len(value)):
+        raise DataError(f"{record['id']}: {field} must be an array of unique nonempty strings")
+    return value
+
+
+def validate_inputs(documents: Any, cases: Any, predictions: Any):
+    docs = indexed(documents, "documents")
+    gold = indexed(cases, "cases")
+    preds = indexed(predictions, "predictions")
+    if not docs or not gold:
+        raise DataError("documents and cases must not be empty")
+    if set(gold) != set(preds):
+        missing = sorted(set(gold) - set(preds))
+        extra = sorted(set(preds) - set(gold))
+        raise DataError(f"prediction IDs differ: missing={missing}, extra={extra}")
+
+    for doc in docs.values():
+        if not isinstance(doc.get("text"), str) or not doc["text"].strip():
+            raise DataError(f"{doc['id']}: document text must be a nonempty string")
+    for case in gold.values():
+        if not isinstance(case.get("question"), str) or not case["question"].strip():
+            raise DataError(f"{case['id']}: question must be nonempty")
+        if not isinstance(case.get("answerable"), bool):
+            raise DataError(f"{case['id']}: answerable must be boolean")
+        expected = string_list(case, "evidence_ids")
+        if bool(expected) != case["answerable"] or not set(expected) <= set(docs):
+            raise DataError(f"{case['id']}: answerable cases need valid evidence; unanswerable cases need none")
+    for pred in preds.values():
+        if not isinstance(pred.get("abstain"), bool):
+            raise DataError(f"{pred['id']}: abstain must be boolean")
+        if not isinstance(pred.get("answer"), str):
+            raise DataError(f"{pred['id']}: answer must be a string")
+        citations = string_list(pred, "citation_ids")
+        string_list(pred, "retrieved_ids")
+        if pred["abstain"] and (pred["answer"].strip() or citations):
+            raise DataError(f"{pred['id']}: abstention cannot contain answer text or citations")
+        if not pred["abstain"] and not pred["answer"].strip():
+            raise DataError(f"{pred['id']}: a non-abstaining prediction needs answer text")
+    return docs, gold, preds
+
+
+def ratio(num: int, den: int) -> float | None:
+    return round(num / den, 6) if den else None
+
+
+def evaluate(documents: Any, cases: Any, predictions: Any, k: int = 5) -> dict:
+    """Return aggregate and per-case metrics. None means denominator is zero."""
+    if type(k) is not int or k < 1:
+        raise DataError("k must be a positive integer")
+    docs, gold, preds = validate_inputs(documents, cases, predictions)
+    counts = dict(cases=0, answerable=0, unanswerable=0, abstained=0,
+                  correct_decisions=0, unsupported_answers=0, false_abstentions=0,
+                  expected_evidence=0, retrieved_evidence=0, valid_retrieved=0,
+                  retrieved=0, answerable_predicted_answered=0,
+                  grounded_answerable_answers=0, citations=0,
+                  valid_citations=0, relevant_citations=0,
+                  cited_expected_evidence=0, cited_in_retrieval=0)
+    details = []
+    for cid, case in gold.items():
+        pred = preds[cid]
+        expected = set(case["evidence_ids"])
+        retrieved_list = pred["retrieved_ids"][:k]
+        retrieved = set(retrieved_list)
+        cited = set(pred["citation_ids"])
+        valid = cited & docs.keys()
+        right = cited & expected
+        found = retrieved & expected
+        decision_correct = pred["abstain"] != case["answerable"]
+        grounded = bool(
+            case["answerable"] and not pred["abstain"]
+            and expected <= cited and cited <= expected and cited <= retrieved
+        )
+        issues = []
+        if case["answerable"] and pred["abstain"]:
+            counts["false_abstentions"] += 1
+            issues.append("false_abstention")
+        if not case["answerable"] and not pred["abstain"]:
+            counts["unsupported_answers"] += 1
+            issues.append("answer_on_unanswerable")
+        if expected - retrieved:
+            issues.append("missing_retrieval_evidence")
+        if cited - docs.keys():
+            issues.append("unknown_citation")
+        if retrieved - docs.keys():
+            issues.append("unknown_retrieved_id")
+        if cited - retrieved:
+            issues.append("citation_not_retrieved_at_k")
+        if cited - expected:
+            issues.append("irrelevant_citation")
+        if case["answerable"] and not pred["abstain"] and expected - cited:
+            issues.append("missing_cited_evidence")
+        counts["cases"] += 1
+        counts["answerable"] += case["answerable"]
+        counts["unanswerable"] += not case["answerable"]
+        counts["abstained"] += pred["abstain"]
+        counts["correct_decisions"] += decision_correct
+        counts["expected_evidence"] += len(expected)
+        counts["retrieved_evidence"] += len(found)
+        counts["valid_retrieved"] += len(retrieved & docs.keys())
+        counts["retrieved"] += len(retrieved)
+        counts["citations"] += len(cited)
+        counts["valid_citations"] += len(valid)
+        counts["relevant_citations"] += len(right)
+        counts["cited_expected_evidence"] += len(right)
+        counts["cited_in_retrieval"] += len(cited & retrieved)
+        counts["answerable_predicted_answered"] += case["answerable"] and not pred["abstain"]
+        counts["grounded_answerable_answers"] += grounded
+        details.append({
+            "id": cid, "decision_correct": decision_correct,
+            "evidence_recall_at_k": ratio(len(found), len(expected)),
+            "citation_precision": ratio(len(right), len(cited)),
+            "citation_recall": ratio(len(right), len(expected)),
+            "exact_evidence_grounded": grounded if case["answerable"] and not pred["abstain"] else None,
+            "missing_evidence": sorted(expected - retrieved),
+            "issues": issues,
+        })
+    c = counts
+    metrics = {
+        "decision_accuracy": ratio(c["correct_decisions"], c["cases"]),
+        "unanswerable_abstention_rate": ratio(c["unanswerable"] - c["unsupported_answers"], c["unanswerable"]),
+        "answerable_abstention_rate": ratio(c["false_abstentions"], c["answerable"]),
+        "evidence_recall_at_k": ratio(c["retrieved_evidence"], c["expected_evidence"]),
+        "retrieved_id_validity_at_k": ratio(c["valid_retrieved"], c["retrieved"]),
+        "citation_precision": ratio(c["relevant_citations"], c["citations"]),
+        "citation_recall": ratio(c["cited_expected_evidence"], c["expected_evidence"]),
+        "citation_id_validity": ratio(c["valid_citations"], c["citations"]),
+        "citation_retrieval_consistency_at_k": ratio(c["cited_in_retrieval"], c["citations"]),
+        "exact_evidence_grounded_rate_among_answered_answerable": ratio(
+            c["grounded_answerable_answers"], c["answerable_predicted_answered"]),
+    }
+    return {"version": 1, "k": k, "counts": counts, "metrics": metrics, "cases": details}
