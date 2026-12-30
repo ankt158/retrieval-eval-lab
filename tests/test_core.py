@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from retrieval_eval.core import DataError, evaluate, load_json
+from retrieval_eval.core import DataError, compare_predictions, evaluate, load_json
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = load_json(ROOT / "examples/documents.json")
@@ -51,6 +51,24 @@ class EvaluationTests(unittest.TestCase):
         report = evaluate(DOCS, [CASES[2]], [PREDS[2]])
         self.assertIsNone(report["metrics"]["mean_reciprocal_rank_at_k"])
         self.assertIsNone(report["metrics"]["mean_ndcg_at_k"])
+
+    def test_paired_comparison_exposes_decision_regressions_and_resolved_issues(self):
+        baseline = copy.deepcopy(PREDS)
+        baseline[0].update(answer="", abstain=True, citation_ids=[])
+        baseline[4].update(answer="", abstain=True, citation_ids=[])
+        report = compare_predictions(DOCS, CASES, PREDS, baseline)
+        compare = report["baseline_comparison"]
+        self.assertEqual(compare["metric_deltas_current_minus_baseline"]["decision_accuracy"], 0)
+        self.assertEqual(compare["decision_improvements"], 1)
+        self.assertEqual(compare["decision_regressions"], 1)
+        self.assertEqual(compare["changed_cases"][0]["id"], "q1")
+        self.assertEqual(compare["changed_cases"][0]["resolved_issues"], ["false_abstention"])
+        self.assertIn("unknown_citation", compare["changed_cases"][1]["introduced_issues"])
+
+    def test_comparison_keeps_undefined_metrics_null(self):
+        comparison = compare_predictions(DOCS, [CASES[2]], [PREDS[2]], [PREDS[2]])
+        self.assertIsNone(comparison["baseline_comparison"]["metric_deltas_current_minus_baseline"]["citation_precision"])
+        self.assertEqual(comparison["baseline_comparison"]["changed_cases"], [])
 
     def test_reject_missing_prediction(self):
         with self.assertRaisesRegex(DataError, "missing="):
@@ -114,6 +132,19 @@ class CliTests(unittest.TestCase):
         p = self.run_cli("--min", "typo_metric=0.6")
         self.assertEqual(p.returncode, 2)
         self.assertIn("unknown metric", p.stderr)
+
+    def test_cli_baseline_comparison(self):
+        p = self.run_cli("--baseline-predictions", "examples/predictions.json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        comparison = json.loads(p.stdout)["baseline_comparison"]
+        self.assertEqual(comparison["metric_deltas_current_minus_baseline"]["decision_accuracy"], 0)
+        self.assertEqual(comparison["changed_cases"], [])
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "baseline.json"
+            target.write_text(json.dumps(PREDS[:-1]))
+            bad = self.run_cli("--baseline-predictions", str(target))
+            self.assertEqual(bad.returncode, 2)
+            self.assertIn("prediction IDs differ", bad.stderr)
 
     def test_cli_file(self):
         with tempfile.TemporaryDirectory() as d:

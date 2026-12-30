@@ -188,3 +188,42 @@ def evaluate(documents: Any, cases: Any, predictions: Any, k: int = 5) -> dict:
             c["grounded_answerable_answers"], c["answerable_predicted_answered"]),
     }
     return {"version": 1, "k": k, "counts": counts, "metrics": metrics, "cases": details}
+
+
+def compare_predictions(documents: Any, cases: Any, predictions: Any, baseline: Any,
+                        k: int = 5) -> dict:
+    """Evaluate paired systems against the same labels and cutoff."""
+    current = evaluate(documents, cases, predictions, k)
+    previous = evaluate(documents, cases, baseline, k)
+    deltas = {}
+    for name, current_value in current["metrics"].items():
+        previous_value = previous["metrics"][name]
+        deltas[name] = (round(current_value - previous_value, 6)
+                        if current_value is not None and previous_value is not None else None)
+    old_cases = {case["id"]: case for case in previous["cases"]}
+    new_cases = {case["id"]: case for case in current["cases"]}
+    changed_cases = []
+    decision_improvements = decision_regressions = 0
+    for case_id, new in new_cases.items():
+        old = old_cases[case_id]
+        improved = new["decision_correct"] and not old["decision_correct"]
+        regressed = old["decision_correct"] and not new["decision_correct"]
+        decision_improvements += improved
+        decision_regressions += regressed
+        resolved = sorted(set(old["issues"]) - set(new["issues"]))
+        introduced = sorted(set(new["issues"]) - set(old["issues"]))
+        if improved or regressed or resolved or introduced:
+            changed_cases.append({
+                "id": case_id,
+                "decision_change": "improved" if improved else "regressed" if regressed else "unchanged",
+                "resolved_issues": resolved,
+                "introduced_issues": introduced,
+            })
+    current["baseline_comparison"] = {
+        "metrics": previous["metrics"],
+        "metric_deltas_current_minus_baseline": deltas,
+        "decision_improvements": decision_improvements,
+        "decision_regressions": decision_regressions,
+        "changed_cases": changed_cases,
+    }
+    return current

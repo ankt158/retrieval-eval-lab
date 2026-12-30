@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from .core import DataError, evaluate, load_json
+from .core import DataError, compare_predictions, evaluate, load_json
 
 
 def threshold(value: str) -> tuple[str, float]:
@@ -35,14 +35,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--docs", required=True, help="Corpus JSON array")
     parser.add_argument("--cases", required=True, help="Gold benchmark JSON array")
     parser.add_argument("--predictions", required=True, help="System output JSON array")
+    parser.add_argument("--baseline-predictions", help="Optional comparison system output JSON array")
     parser.add_argument("--k", type=positive_int, default=5)
     parser.add_argument("--output", help="Write the JSON report to this path, otherwise stdout")
     parser.add_argument("--min", action="append", type=threshold, default=[], metavar="METRIC=VALUE",
                         help="Lower bound; repeat for multiple metrics")
     args = parser.parse_args(argv)
     try:
-        report = evaluate(load_json(args.docs), load_json(args.cases),
-                          load_json(args.predictions), args.k)
+        docs, cases, predictions = (load_json(path) for path in (args.docs, args.cases, args.predictions))
+        report = (compare_predictions(docs, cases, predictions, load_json(args.baseline_predictions), args.k)
+                  if args.baseline_predictions else evaluate(docs, cases, predictions, args.k))
         failures = []
         gates = {}
         for name, value in args.min:

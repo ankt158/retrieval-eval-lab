@@ -81,6 +81,18 @@ MRR and nDCG are null for unanswerable cases; they do not score irrelevant or mi
 
 Gate examples: `--min decision_accuracy=0.90` and `--min citation_id_validity=1.0` are lower bounds. The CLI currently supports minimums only; for a lower-is-better metric, read the report externally instead of misusing a minimum. A null metric fails any specified gate.
 
+### Baseline regression analysis
+
+Export a previous version's predictions using the same benchmark IDs. Compare it with the candidate version without changing either set:
+
+```bash
+python -m retrieval_eval --docs examples/documents.json \
+  --cases examples/cases.json --predictions candidate.json \
+  --baseline-predictions previous.json --k 5
+```
+
+The report adds baseline metrics, signed candidate-minus-baseline deltas, and case IDs whose decision correctness or issue labels changed. Null metrics remain null rather than inventing a delta. A positive delta is not automatically an improvement (e.g., false abstention rises if answerable abstention increases). Quality gates still apply to the candidate only. Both inputs must match the same gold-case IDs exactly.
+
 ## Scope and limitations
 
 - Gold labels indicate expected passage IDs, not factual verification of each generated claim. A wrong answer can cite the right passage. Human annotation or a separate claim-entailment evaluator is required for semantic correctness.
