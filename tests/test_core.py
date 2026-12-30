@@ -1,12 +1,15 @@
 import copy
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from retrieval_eval.core import DataError, compare_predictions, evaluate, load_json
+from retrieval_eval.__main__ import write_report
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = load_json(ROOT / "examples/documents.json")
@@ -215,6 +218,54 @@ class CliTests(unittest.TestCase):
             self.assertEqual(p.returncode, 2)
             self.assertIn("duplicate JSON key", p.stderr)
             self.assertEqual(p.stdout, "")
+
+    def test_cli_refuses_overwrite_of_input_and_baseline(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "predictions.json"
+            original = json.dumps(PREDS)
+            path.write_text(original)
+            for flag in ("--predictions", "--baseline-predictions"):
+                with self.subTest(flag=flag):
+                    p = self.run_cli(flag, str(path), "--output", str(path))
+                    self.assertEqual(p.returncode, 2, p.stderr)
+                    self.assertIn("output must not overwrite", p.stderr)
+                    self.assertEqual(path.read_text(), original)
+
+    def test_cli_refuses_symlink_and_hardlink_to_input(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "input.json"
+            source.write_text(json.dumps(PREDS))
+            hardlink, symlink = Path(d) / "hard.json", Path(d) / "symbolic.json"
+            os.link(source, hardlink)
+            symlink.symlink_to(source)
+            for target in (hardlink, symlink):
+                p = self.run_cli("--predictions", str(source), "--output", str(target))
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertEqual(json.loads(source.read_text()), PREDS)
+
+    def test_cli_refuses_dangling_symlinks_and_loop(self):
+        with tempfile.TemporaryDirectory() as d:
+            destination = Path(d) / "report.json"
+            for target in (Path(d) / "missing", destination):
+                destination.symlink_to(target)
+                p = self.run_cli("--output", str(destination))
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn("symbolic link", p.stderr)
+                self.assertTrue(destination.is_symlink())
+                destination.unlink()
+
+    def test_atomic_write_preserves_old_report_on_replace_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            output = Path(d) / "report.json"
+            output.write_text("old report")
+            with patch("retrieval_eval.__main__.os.replace", side_effect=OSError("simulated write error")):
+                with self.assertRaisesRegex(OSError, "simulated write error"):
+                    write_report(str(output), "new report", [])
+            self.assertEqual(output.read_text(), "old report")
+            self.assertEqual(list(Path(d).iterdir()), [output])
+            write_report(str(output), "new report", [])
+            self.assertEqual(output.read_text(), "new report")
+            self.assertEqual(list(Path(d).iterdir()), [output])
 
     def test_cli_file(self):
         with tempfile.TemporaryDirectory() as d:

@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import stat
 import sys
+import tempfile
 from pathlib import Path
 
 from .core import DataError, compare_predictions, evaluate, load_json
@@ -28,6 +31,35 @@ def positive_int(value: str) -> int:
     except ValueError as exc:
         raise argparse.ArgumentTypeError("must be a positive integer") from exc
     return number
+
+
+def write_report(path: str, output: str, input_paths: list[str]) -> None:
+    """Write a complete report atomically without replacing any benchmark input."""
+    destination = Path(path)
+    if destination.is_symlink():
+        raise DataError("output must not be a symbolic link")
+    resolved = destination.resolve()
+    for source in map(Path, input_paths):
+        if resolved == source.resolve() or (
+            destination.exists() and source.exists() and destination.samefile(source)
+        ):
+            raise DataError("output must not overwrite any input file")
+    if destination.exists() and not stat.S_ISREG(destination.stat().st_mode):
+        raise DataError("output must be a regular file")
+
+    temporary = None
+    try:
+        # A temporary file in the same directory keeps the replacement on one filesystem.
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent,
+                                         prefix=f".{destination.name}.", delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(output)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, destination)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -71,7 +103,10 @@ def main(argv: list[str] | None = None) -> int:
         }
         output = json.dumps(report, indent=2) + "\n"
         if args.output:
-            Path(args.output).write_text(output, encoding="utf-8")
+            input_paths = [args.docs, args.cases, args.predictions]
+            if args.baseline_predictions:
+                input_paths.append(args.baseline_predictions)
+            write_report(args.output, output, input_paths)
         else:
             print(output, end="")
         return 1 if failures else 0

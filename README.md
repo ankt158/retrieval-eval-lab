@@ -26,7 +26,7 @@ python -m retrieval_eval --docs examples/documents.json \
   --min decision_accuracy=0.6 --min evidence_recall_at_k=0.5
 ```
 
-The included predictions contain deliberately flawed answers. Setting `--min decision_accuracy=0.9` produces the same detailed report and exits with status 1; invalid inputs exit with status 2. There is no default passing quality threshold: set one appropriate to your use case.
+The included predictions contain deliberately flawed answers. Setting `--min decision_accuracy=0.9` produces the same detailed report and exits with status 1; invalid inputs exit with status 2. There is no default passing quality threshold: set one appropriate to your use case. `--output` writes atomically in the destination directory, refuses input-file aliases (including hard links), and rejects output symlinks or non-regular files. A failed replacement leaves the prior report intact. Existing ordinary report files at distinct paths may be replaced. Concurrent hostile filesystem modifications are outside this protection.
 
 ## Data contract
 
