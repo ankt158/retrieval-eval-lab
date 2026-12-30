@@ -30,7 +30,7 @@ The included predictions contain deliberately flawed answers. Setting `--min dec
 
 ## Data contract
 
-Each file is a JSON array of objects. IDs must be unique within each file. Evidence/retrieval/citation arrays are arrays of unique nonempty string IDs.
+Each file is a UTF-8 JSON array of objects. Ambiguous duplicate object keys and non-finite numbers (including overflowing floating-point literals) are rejected instead of silently interpreted. IDs must be unique within each file. Evidence/retrieval/citation arrays are arrays of unique nonempty string IDs.
 
 | File | Example |
 | --- | --- |

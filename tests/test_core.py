@@ -107,6 +107,37 @@ class EvaluationTests(unittest.TestCase):
             evaluate(DOCS, CASES, PREDS, 0)
 
 
+class StrictJsonTests(unittest.TestCase):
+    def test_reject_duplicate_keys_in_nested_objects(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "input.json"
+            path.write_text('[{"extra":{"label":0,"label":1}}]')
+            with self.assertRaisesRegex(DataError, "duplicate JSON key 'label'"):
+                load_json(path)
+
+    def test_reject_nonfinite_json_numbers(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "input.json"
+            for value in ("NaN", "Infinity", "-Infinity", "1e9999"):
+                with self.subTest(value=value):
+                    path.write_text('[{"extra":' + value + '}]')
+                    with self.assertRaisesRegex(DataError, "non-finite|finite float range"):
+                        load_json(path)
+
+    def test_reject_excessive_nesting_as_input_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "input.json"
+            path.write_text("[" * 10000 + "]" * 10000)
+            with self.assertRaises(DataError):
+                load_json(path)
+
+    def test_accept_valid_unicode_and_finite_number(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "input.json"
+            path.write_text('[{"text":"Rivermint – fictional","value":2.5}]', encoding="utf-8")
+            self.assertEqual(load_json(path)[0]["value"], 2.5)
+
+
 class CliTests(unittest.TestCase):
     def run_cli(self, *extra):
         command = [
@@ -175,6 +206,15 @@ class CliTests(unittest.TestCase):
             bad = self.run_cli("--baseline-predictions", str(target))
             self.assertEqual(bad.returncode, 2)
             self.assertIn("prediction IDs differ", bad.stderr)
+
+    def test_cli_reports_ambiguous_json_as_input_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "docs.json"
+            path.write_text('[{"id":"x","id":"y","text":"fictional"}]')
+            p = self.run_cli("--docs", str(path))
+            self.assertEqual(p.returncode, 2)
+            self.assertIn("duplicate JSON key", p.stderr)
+            self.assertEqual(p.stdout, "")
 
     def test_cli_file(self):
         with tempfile.TemporaryDirectory() as d:

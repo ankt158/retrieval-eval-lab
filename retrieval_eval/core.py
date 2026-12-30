@@ -11,10 +11,33 @@ class DataError(ValueError):
     """An invalid input file or mismatched record."""
 
 
+def unique_object(pairs: list[tuple[str, Any]]) -> dict:
+    """Reject ambiguous duplicate JSON keys instead of silently overwriting."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise DataError(f"duplicate JSON key {key!r}")
+        obj[key] = value
+    return obj
+
+
+def reject_constant(raw: str) -> Any:
+    raise DataError(f"non-finite JSON constant {raw!r}")
+
+
+def finite_float(raw: str) -> float:
+    value = float(raw)
+    if not math.isfinite(value):
+        raise DataError("JSON number outside finite float range")
+    return value
+
+
 def load_json(path: str | Path) -> Any:
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        return json.loads(Path(path).read_text(encoding="utf-8"),
+                          object_pairs_hook=unique_object,
+                          parse_constant=reject_constant, parse_float=finite_float)
+    except (OSError, UnicodeError, ValueError, RecursionError) as exc:
         raise DataError(f"{path}: {exc}") from exc
 
 
