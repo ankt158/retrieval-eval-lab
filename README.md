@@ -60,13 +60,15 @@ Predictions ----┘                                  |                  |
 
 ### Metrics
 
-Rates are between 0 and 1 and rounded to six decimals; undefined denominators produce JSON `null`. Aggregates are micro-averaged over the listed units, not means of per-question percentages.
+Rates are between 0 and 1 and rounded to six decimals; undefined denominators produce JSON `null`. Aggregates are micro-averaged over the listed units, except MRR and nDCG, which average the answerable cases equally.
 
 | Metric | Calculation |
 | --- | --- |
 | Decision accuracy | Correct answer/abstain decisions / total cases |
 | Unanswerable abstention rate | Abstentions on unanswerable cases / unanswerable cases |
 | Answerable abstention rate | Abstentions on answerable cases / answerable cases (lower is better) |
+| Mean reciprocal rank@K | Mean reciprocal rank of the first gold passage among answerable cases; a miss is zero |
+| Mean nDCG@K | Mean normalized discounted cumulative gain with binary relevance; higher-ranked gold passages earn more credit, compared to an ideal top-K ranking |
 | Evidence recall@K | Gold evidence IDs retrieved within cutoff / all gold evidence IDs |
 | Retrieved ID validity@K | Existing corpus IDs in top K / all returned top-K IDs |
 | Citation precision | Gold evidence IDs cited / all cited IDs |
@@ -75,7 +77,7 @@ Rates are between 0 and 1 and rounded to six decimals; undefined denominators pr
 | Citation retrieval consistency@K | Citation IDs present in top K / all cited IDs |
 | Exact evidence grounded rate | Answered answerable cases where citations exactly match all gold evidence and appear in top K / answered answerable cases |
 
-Per-case output identifies faults, with missing evidence IDs and decision correctness. Example evidence recall@5 = 0.5, decision accuracy = 0.6, citation precision = 0.666667. These are scores of the **synthetic fixture**, not actual model performance.
+MRR and nDCG are null for unanswerable cases; they do not score irrelevant or missing gold labels as useful retrievals. Per-case output identifies faults, with missing evidence IDs and decision correctness. Example evidence recall@5 = 0.5, decision accuracy = 0.6, citation precision = 0.666667. These are scores of the **synthetic fixture**, not actual model performance.
 
 Gate examples: `--min decision_accuracy=0.90` and `--min citation_id_validity=1.0` are lower bounds. The CLI currently supports minimums only; for a lower-is-better metric, read the report externally instead of misusing a minimum. A null metric fails any specified gate.
 

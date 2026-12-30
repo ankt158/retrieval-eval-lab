@@ -33,6 +33,25 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(report["cases"][0]["evidence_recall_at_k"], 0)
         self.assertIn("citation_not_retrieved_at_k", report["cases"][0]["issues"])
 
+    def test_ranking_metrics_are_order_sensitive(self):
+        predictions = copy.deepcopy(PREDS)
+        predictions[1]["retrieved_ids"] = ["power-policy", "return-window", "return-method"]
+        report = evaluate(DOCS, CASES, predictions, 3)
+        q2 = report["cases"][1]
+        self.assertEqual(q2["evidence_recall_at_k"], 1)
+        self.assertEqual(q2["reciprocal_rank_at_k"], 0.5)
+        self.assertEqual(q2["ndcg_at_k"], 0.693426)
+        self.assertEqual(report["metrics"]["mean_reciprocal_rank_at_k"], 0.5)
+        self.assertEqual(report["cases"][3]["reciprocal_rank_at_k"], 0)
+        self.assertIsNone(report["cases"][2]["ndcg_at_k"])
+        cutoff = evaluate(DOCS, CASES, predictions, 1)
+        self.assertEqual(cutoff["cases"][1]["ndcg_at_k"], 0)
+
+    def test_ranking_metrics_undefined_without_answerable_cases(self):
+        report = evaluate(DOCS, [CASES[2]], [PREDS[2]])
+        self.assertIsNone(report["metrics"]["mean_reciprocal_rank_at_k"])
+        self.assertIsNone(report["metrics"]["mean_ndcg_at_k"])
+
     def test_reject_missing_prediction(self):
         with self.assertRaisesRegex(DataError, "missing="):
             evaluate(DOCS, CASES, PREDS[1:])
