@@ -133,6 +133,36 @@ class CliTests(unittest.TestCase):
         self.assertEqual(p.returncode, 2)
         self.assertIn("unknown metric", p.stderr)
 
+    def test_cli_upper_gate(self):
+        passed = self.run_cli("--max", "answerable_abstention_rate=0.333333")
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        failed = self.run_cli("--max", "answerable_abstention_rate=0.2")
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        gates = json.loads(failed.stdout)["quality_gates"]
+        self.assertEqual(gates["maximums"], {"answerable_abstention_rate": 0.2})
+        self.assertEqual(gates["failures"], [{"metric": "answerable_abstention_rate",
+                                             "maximum": 0.2, "actual": 0.333333}])
+
+    def test_cli_interval_and_invalid_bounds(self):
+        valid = self.run_cli("--min", "decision_accuracy=0.5", "--max", "decision_accuracy=0.7")
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        invalid = self.run_cli("--min", "decision_accuracy=0.8", "--max", "decision_accuracy=0.4")
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn("inconsistent gate bounds", invalid.stderr)
+        duplicate = self.run_cli("--max", "decision_accuracy=0.6", "--max", "decision_accuracy=0.7")
+        self.assertEqual(duplicate.returncode, 2)
+        self.assertIn("duplicate gate", duplicate.stderr)
+
+    def test_cli_null_metric_fails_upper_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            cases_path, predictions_path = Path(d) / "cases.json", Path(d) / "predictions.json"
+            cases_path.write_text(json.dumps([CASES[2]]))
+            predictions_path.write_text(json.dumps([PREDS[2]]))
+            p = self.run_cli("--cases", str(cases_path), "--predictions", str(predictions_path),
+                             "--max", "citation_precision=1")
+            self.assertEqual(p.returncode, 1, p.stderr)
+            self.assertIsNone(json.loads(p.stdout)["quality_gates"]["failures"][0]["actual"])
+
     def test_cli_baseline_comparison(self):
         p = self.run_cli("--baseline-predictions", "examples/predictions.json")
         self.assertEqual(p.returncode, 0, p.stderr)

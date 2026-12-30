@@ -1,6 +1,6 @@
 # Retrieval Eval Lab
 
-**A deterministic, offline regression evaluator for retrieval-augmented generation (RAG).** Given a document corpus, evidence-labelled benchmark questions, and a system's output, it finds retrieval misses, unknown or irrelevant citations, inconsistent provenance and failures to abstain. It emits machine-readable reports and can fail CI when minimum quality thresholds are not met.
+**A deterministic, offline regression evaluator for retrieval-augmented generation (RAG).** Given a document corpus, evidence-labelled benchmark questions, and a system's output, it finds retrieval misses, unknown or irrelevant citations, inconsistent provenance and failures to abstain. It emits machine-readable reports and can fail CI when quality bounds are not met.
 
 This is independent of an LLM provider or vector database. Connect it to an existing retriever/generator by exporting the three JSON arrays below. It makes no network calls.
 
@@ -53,7 +53,7 @@ Predictions ----┘                                  |                  |
 ```
 
 - `retrieval_eval/core.py`: validates structure and computes the evidence metrics.
-- `retrieval_eval/__main__.py`: CLI parsing, JSON export and minimum quality gates.
+- `retrieval_eval/__main__.py`: CLI parsing, JSON export and quality gates.
 - `examples/`: five entirely fabricated questions on a fictional warehouse corpus, with intentionally imperfect outputs.
 - `tests/`: unit and real subprocess CLI tests.
 - `.github/workflows/test.yml`: configured CI for two Python versions. The remote workflow's execution status must be checked in GitHub after publication.
@@ -79,7 +79,7 @@ Rates are between 0 and 1 and rounded to six decimals; undefined denominators pr
 
 MRR and nDCG are null for unanswerable cases; they do not score irrelevant or missing gold labels as useful retrievals. Per-case output identifies faults, with missing evidence IDs and decision correctness. Example evidence recall@5 = 0.5, decision accuracy = 0.6, citation precision = 0.666667. These are scores of the **synthetic fixture**, not actual model performance.
 
-Gate examples: `--min decision_accuracy=0.90` and `--min citation_id_validity=1.0` are lower bounds. The CLI currently supports minimums only; for a lower-is-better metric, read the report externally instead of misusing a minimum. A null metric fails any specified gate.
+Gate examples: `--min decision_accuracy=0.90` and `--min citation_id_validity=1.0` are lower bounds. Use `--max answerable_abstention_rate=0.2` to express an upper bound for a lower-is-better metric. Bounds are inclusive; both bounds may constrain the same metric as an interval. Duplicate bounds of the same kind and contradictory intervals are input errors. A null metric fails any specified gate. Gates operate on the reported six-decimal values.
 
 ### Baseline regression analysis
 

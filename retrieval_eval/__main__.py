@@ -40,23 +40,35 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", help="Write the JSON report to this path, otherwise stdout")
     parser.add_argument("--min", action="append", type=threshold, default=[], metavar="METRIC=VALUE",
                         help="Lower bound; repeat for multiple metrics")
+    parser.add_argument("--max", action="append", type=threshold, default=[], metavar="METRIC=VALUE",
+                        help="Upper bound; repeat for multiple metrics")
     args = parser.parse_args(argv)
     try:
         docs, cases, predictions = (load_json(path) for path in (args.docs, args.cases, args.predictions))
         report = (compare_predictions(docs, cases, predictions, load_json(args.baseline_predictions), args.k)
                   if args.baseline_predictions else evaluate(docs, cases, predictions, args.k))
         failures = []
-        gates = {}
-        for name, value in args.min:
-            if name not in report["metrics"]:
-                raise DataError(f"unknown metric {name!r}")
-            if name in gates:
-                raise DataError(f"duplicate gate {name!r}")
-            gates[name] = value
-            actual = report["metrics"][name]
-            if actual is None or actual < value:
-                failures.append({"metric": name, "minimum": value, "actual": actual})
-        report["quality_gates"] = {"minimums": gates, "failures": failures, "passed": not failures}
+        minimums, maximums = {}, {}
+        for kind, specified, bounds in (("minimum", args.min, minimums),
+                                        ("maximum", args.max, maximums)):
+            for name, value in specified:
+                if name not in report["metrics"]:
+                    raise DataError(f"unknown metric {name!r}")
+                if name in bounds:
+                    raise DataError(f"duplicate gate {name!r} ({kind})")
+                bounds[name] = value
+        for name in minimums.keys() & maximums.keys():
+            if minimums[name] > maximums[name]:
+                raise DataError(f"inconsistent gate bounds for {name!r}: minimum exceeds maximum")
+        for kind, bounds in (("minimum", minimums), ("maximum", maximums)):
+            for name, value in bounds.items():
+                actual = report["metrics"][name]
+                if actual is None or (actual < value if kind == "minimum" else actual > value):
+                    failures.append({"metric": name, kind: value, "actual": actual})
+        report["quality_gates"] = {
+            "minimums": minimums, "maximums": maximums,
+            "failures": failures, "passed": not failures,
+        }
         output = json.dumps(report, indent=2) + "\n"
         if args.output:
             Path(args.output).write_text(output, encoding="utf-8")
